@@ -2,9 +2,9 @@
 
 All notable changes to ReStart. Versions follow [semantic versioning](https://semver.org).
 
-## Unreleased
+## 1.4.2
 
-### 1.4.2
+### Added
 
 - The names of folders inside a folder are in bold.
 - **Much lighter on the graphics card.** Cards and icon tiles no longer blur the background behind them, which was computed again on every frame (cards still do over the leaf shadows, where it shows). Opening a folder is smooth again.

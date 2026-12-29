@@ -2,6 +2,20 @@
 
 All notable changes to ReStart. Versions follow [semantic versioning](https://semver.org).
 
+## Unreleased
+
+### 1.4.2
+
+- The names of folders inside a folder are in bold.
+- **Much lighter on the graphics card.** Cards and icon tiles no longer blur the background behind them, which was computed again on every frame (cards still do over the leaf shadows, where it shows). Opening a folder is smooth again.
+- Collapsing or expanding a folder in Mosaic moves the cards instead of building them all again.
+- Settings and menus have an opaque background.
+
+### Fixed
+
+- The form to edit a bookmark, and the right edge of Settings, could go past the edge of the window.
+- Blank areas could show in Settings while scrolling.
+
 ## 1.4.1
 
 ### Added

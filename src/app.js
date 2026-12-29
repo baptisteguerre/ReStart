@@ -258,6 +258,10 @@ async function loadSiteIcons() {
   }
 }
 
+// Icons already compared with the generic globe, so that drawing the page again neither
+// compares them again nor flashes the globe: "size url" → true when the site has no icon.
+const iconMissing = new Map();
+
 // Site icon from the browser, or a colored letter when there is none (or when the
 // "letters instead of site icons" option is on).
 function favicon(url, title, size) {
@@ -270,10 +274,15 @@ function favicon(url, title, size) {
     img.src = data;
     return img;
   }
+  const key = `${size} ${url}`;
+  if (iconMissing.get(key)) return letterBadge(title, url);
   const img = h("img", { class: "fav", alt: "", decoding: "async", draggable: "false" });
-  img.addEventListener("load", async () => {
+  if (!iconMissing.has(key)) img.addEventListener("load", async () => {
     const ref = await defaultFingerprint(size);
-    if (ref && img.isConnected && fingerprint(img) === ref) img.replaceWith(letterBadge(title, url));
+    if (!ref || !img.isConnected) return;
+    const missing = fingerprint(img) === ref;
+    iconMissing.set(key, missing);
+    if (missing) img.replaceWith(letterBadge(title, url));
   }, { once: true });
   img.addEventListener("error", () => img.replaceWith(letterBadge(title, url)), { once: true });
   img.src = faviconUrl(url, size);
@@ -841,7 +850,8 @@ function renderColumn(col, tokens) {
       open ? state.closedCols.delete(key) : state.closedCols.add(key);
       store.set({ closedCols: [...state.closedCols] });
       // Mosaic: lay the cards out again, so a folded card no longer leaves a hole below it.
-      if (els.board.classList.contains("masonry")) relayoutSmoothly();
+      // The same cards are moved, not built again.
+      if (els.board.classList.contains("masonry")) relayoutSmoothly(moveCards);
     },
   }, svg(UI.chevron)) : null;
   if (collapseBtn) { collapseBtn.title = label(); collapseBtn.setAttribute("aria-label", label()); }
@@ -1298,6 +1308,7 @@ const LANE_MIN = 250;
 const LANE_GAP = 12;
 let laneCount = 0;
 let laneRoom = 0; // lanes the width allows, even when fewer are used
+let laidCards = []; // the cards on the board, in reading order
 
 // The width the lanes can use: the board's room, not its own width, which is narrowed
 // to the lanes in use so that a few folders sit centered under the search bar.
@@ -1313,11 +1324,23 @@ function lanesFor(width) {
   return Math.max(1, Math.floor((width + LANE_GAP) / (LANE_MIN + LANE_GAP)));
 }
 
-// Render again and let each card glide from its old place to its new one (FLIP), so a
+// Lay the current cards out again without building them again. Moving an element resets its
+// scroll position and its focus: put them back.
+function moveCards() {
+  const focused = document.activeElement;
+  const scrolls = laidCards.map((c) => c.querySelector(".col-body")).filter((b) => b?.scrollTop).map((b) => [b, b.scrollTop]);
+  const page = document.scrollingElement, y = page.scrollTop;
+  layoutMasonry(laidCards);
+  for (const [body, top] of scrolls) body.scrollTop = top;
+  page.scrollTop = y;
+  if (focused !== document.activeElement && els.board.contains(focused)) focused.focus({ preventScroll: true });
+}
+
+// Lay out again (render, unless told otherwise) and let each card glide from its old place to its new one (FLIP), so a
 // re-layout reads as a calm movement rather than a jump.
-function relayoutSmoothly() {
+function relayoutSmoothly(layout = render) {
   const before = new Map([...els.board.querySelectorAll(".column")].map((c) => [c.dataset.key, c.getBoundingClientRect()]));
-  render();
+  layout();
   if (motionQuery.matches || (state.settings.motion ?? 1) === 0) return;
   for (const c of els.board.querySelectorAll(".column")) {
     const a = before.get(c.dataset.key);
@@ -1332,6 +1355,8 @@ function relayoutSmoothly() {
 
 function layoutMasonry(cards) {
   cards = [...cards];
+  laidCards = [...cards];
+  for (const c of cards) c.classList.remove("span-2", "pinned"); // set again below
   els.board.style.width = "";
   const style = getComputedStyle(els.board);
   const inner = masonryInner();
@@ -2203,16 +2228,28 @@ function scheduleClock() {
 
 let popoverAnchor = null;
 
+// The panel's size comes from offsetWidth / offsetHeight: getBoundingClientRect would give the
+// slightly smaller size it has while its opening animation runs.
+function movePopover(left, top) {
+  const p = els.popover;
+  p.style.left = `${Math.max(8, Math.min(left, innerWidth - p.offsetWidth - 8))}px`;
+  p.style.top = `${Math.max(8, Math.min(top, innerHeight - p.offsetHeight - 8))}px`;
+}
+
 function placePopover(anchor, align) {
   const r = anchor.getBoundingClientRect();
-  const p = els.popover.getBoundingClientRect();
-  let left = align === "end" ? r.right - p.width : r.left;
-  left = Math.max(8, Math.min(left, innerWidth - p.width - 8));
-  let top = r.bottom + 6;
-  if (top + p.height > innerHeight - 8) top = Math.max(8, Math.min(r.top - p.height - 6, innerHeight - p.height - 8));
-  els.popover.style.left = `${left}px`;
-  els.popover.style.top = `${top}px`;
+  const { offsetWidth: width, offsetHeight: height } = els.popover;
+  const below = r.bottom + 6;
+  movePopover(align === "end" ? r.right - width : r.left, below + height > innerHeight - 8 ? r.top - height - 6 : below);
 }
+
+// Whatever changes its size (a form in place of a menu, an error message, a color picker) or
+// the window's, the panel stays inside the window.
+function keepPopoverInside() {
+  if (!els.popover.hidden) movePopover(els.popover.offsetLeft, els.popover.offsetTop);
+}
+new ResizeObserver(keepPopoverInside).observe(els.popover);
+addEventListener("resize", keepPopoverInside);
 
 function openPopover(anchor, content, { align = "start", cls = "", at = null } = {}) {
   closePopover({ restoreFocus: false });
@@ -2226,11 +2263,7 @@ function openPopover(anchor, content, { align = "start", cls = "", at = null } =
   anchor.setAttribute("aria-expanded", "true");
 }
 
-function placeAt(x, y) {
-  const p = els.popover.getBoundingClientRect();
-  els.popover.style.left = `${Math.max(8, Math.min(x, innerWidth - p.width - 8))}px`;
-  els.popover.style.top = `${Math.max(8, Math.min(y, innerHeight - p.height - 8))}px`;
-}
+const placeAt = movePopover;
 
 /* ----- Bookmark context menu ----- */
 
@@ -2331,6 +2364,7 @@ function openBookmarkMenu(node, anchor, x, y) {
         h("button", { class: "text-btn primary", onclick: save }, t("save"))),
     ].filter(Boolean));
     els.popover.classList.add("form-pop"); // a small form: more room than a menu (reset on the next popover)
+    placeAt(x, y);
     name.focus();
     name.select();
   };
